@@ -51,8 +51,8 @@ that this stack creates.
 
 The `dns` stack (`cdk/dns.go`) owns each hosted zone in `zones` and the records email depends on:
 
-- **Fastmail** (`Fastmail: true`): MX records on the apex and on `*.<domain>`, so every address on the
-  domain and its subdomains reaches Fastmail; the SPF record; and Fastmail's DKIM records
+- **Fastmail** (`Fastmail: true`): MX records on the apex and on `*.<domain>`, so addresses on the
+  domain and its subdomains reach Fastmail; the SPF record; and Fastmail's DKIM records
   `fm1`–`fm3._domainkey`.
 - **Amazon SES** (`SESIdentity: true`): the domain's SES identity in `us-west-2` with Easy DKIM, and
   its three DKIM records. Any project in the account can send from an address on the domain by
@@ -62,8 +62,10 @@ The `dns` stack (`cdk/dns.go`) owns each hosted zone in `zones` and the records 
 Projects keep creating their own records in these zones (API domains, certificate validation),
 referencing the zone by ID. Two rules keep mail working:
 
-- Don't create an identity or DKIM records for a subdomain in a project. Records under a subdomain
-  stop the wildcard MX from applying to it, so its addresses stop receiving mail.
+- Only send from addresses on the domain itself, not a subdomain. The wildcard MX only covers names
+  with no records of their own or beneath them, so a subdomain with an SES identity (DKIM records
+  under it), a website or any other record doesn't receive mail. One that's a CNAME, like
+  `dev.lunchbuddiesapp.com` (CloudFront), can't: a CNAME name can't have an MX record.
 - Don't change these records from a project or the Route 53 console; change them here.
 
 Hosted zones are retained if they're removed from `zones` or the stack is deleted, and the stack

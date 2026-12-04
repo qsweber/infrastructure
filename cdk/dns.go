@@ -21,8 +21,8 @@ type zoneConfig struct {
 	// HostedZoneID is the existing zone's ID. It isn't used in the template: it's what
 	// `cdk import` asks for when the zone is imported, and what projects reference.
 	HostedZoneID string
-	// Fastmail adds the records Fastmail needs to receive mail for the domain and every
-	// subdomain, and to sign mail it sends: MX on the apex and on *.<domain>, SPF, and DKIM.
+	// Fastmail adds the records Fastmail needs to receive mail for the domain and its
+	// subdomains, and to sign mail it sends: MX on the apex and on *.<domain>, SPF, and DKIM.
 	Fastmail bool
 	// SESIdentity verifies the domain in Amazon SES (in this stack's region) with Easy DKIM,
 	// so any project in the account can send from an address on the domain. SES allows one
@@ -70,9 +70,9 @@ func createZone(scope constructs.Construct, z zoneConfig) {
 
 	if z.Fastmail {
 		record("FastmailMX", z.Domain, "MX", fastmailMX...)
-		// The wildcard covers subdomains (Fastmail subdomain addressing). It doesn't apply to
-		// a name that has records of its own or beneath it (e.g. DKIM records under it), so
-		// such a subdomain needs its own MX record to keep receiving mail.
+		// The wildcard covers subdomains (Fastmail subdomain addressing), but only names with
+		// no records of their own or beneath them. A subdomain that's a CNAME (e.g. a website
+		// on CloudFront) can't receive mail at all: a CNAME name can't have an MX record.
 		record("FastmailWildcardMX", "*."+z.Domain, "MX", fastmailMX...)
 		record("FastmailSPF", z.Domain, "TXT", fastmailSPF)
 		for i := 1; i <= 3; i++ {
