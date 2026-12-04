@@ -18,8 +18,9 @@ import (
 type zoneConfig struct {
 	// Domain is the zone's name, e.g. "example.com".
 	Domain string
-	// HostedZoneID is the existing zone's ID. It isn't used in the template: it's what
-	// `cdk import` asks for when the zone is imported, and what projects reference.
+	// HostedZoneID is set for a zone that already exists, to its ID: the zone must be imported
+	// (README "Importing an existing zone"), and CI refuses to deploy until it has been. Leave
+	// it empty for a new domain, and the stack creates the zone.
 	HostedZoneID string
 	// Fastmail adds the records Fastmail needs to receive mail for the domain and its
 	// subdomains, and to sign mail it sends: MX on the apex and on *.<domain>, SPF, and DKIM.
@@ -47,6 +48,9 @@ var (
 
 const emailRecordTTL = "3600"
 
+// importedZoneMetadata marks a hosted zone resource that must be imported, not created.
+const importedZoneMetadata = "ExistingHostedZoneId"
+
 // createZone creates (or, the first time, imports) one hosted zone and its email records.
 func createZone(scope constructs.Construct, z zoneConfig) {
 	id := constructID(z.Domain)
@@ -57,6 +61,11 @@ func createZone(scope constructs.Construct, z zoneConfig) {
 	// Deleting the zone would take every project's DNS (and mail) down with it, so it stays
 	// even if it's removed from this app or the stack is deleted.
 	zone.ApplyRemovalPolicy(awscdk.RemovalPolicy_RETAIN, nil)
+	if z.HostedZoneID != "" {
+		// Read by check-zones-imported.sh: a deploy would create a second zone with the same
+		// name instead of adopting this one.
+		zone.AddMetadata(jsii.String(importedZoneMetadata), jsii.String(z.HostedZoneID))
+	}
 
 	record := func(recordID, name, recordType string, values ...string) {
 		awsroute53.NewCfnRecordSet(scope, jsii.String(id+recordID), &awsroute53.CfnRecordSetProps{

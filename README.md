@@ -15,7 +15,7 @@ The `github-actions-deploy` stack lets GitHub Actions deploy to AWS without stor
   `githubDeployRepos` (`cdk/github_oidc.go`) can assume
 
 Pull requests run `gofmt`, `go vet`, `cdk synth`, and `cdk diff` for both stacks; merges to `main`
-run `cdk deploy github-actions-deploy`. Both assume the role themselves, so this repo needs no AWS secrets either.
+deploy both. Both also run `cdk/check-zones-imported.sh` (see [DNS and email](#dns-and-email)). Both assume the role themselves, so this repo needs no AWS secrets either.
 
 ## Using the role from a workflow
 
@@ -73,19 +73,20 @@ has termination protection.
 
 ### Deploying
 
-CI only runs `cdk diff dns`; deploy it locally, with admin credentials:
+Merges to `main` deploy the stack, like `github-actions-deploy`. To add a domain:
 
-```bash
-cd cdk
-npx cdk diff dns
-npx cdk deploy dns
-```
+- **A new domain** with no hosted zone yet: add it to `zones` without a `HostedZoneID`, and merge.
+  The stack creates the zone; point the domain's registrar at its name servers.
+- **A domain whose zone already exists**: add it with its `HostedZoneID`, import it (below), then
+  merge. The ID marks the zone as existing, and `check-zones-imported.sh` fails the pull request
+  and the deploy until it's in the stack, because a deploy would create a second, empty zone with
+  the same name instead of adopting it.
 
 ### Importing an existing zone
 
-The zones and the Fastmail records already exist, so the first time a zone is added they have to be
-imported. A plain `cdk deploy` would create a second, empty hosted zone with the same name and fail
-on the records. CI never deploys this stack, so it can't happen there.
+Run these from the pull request's branch, locally, with admin credentials (`cd cdk`), before
+merging it. An import only adds resources to the stack, so the zone and its records keep working
+throughout.
 
 1. **Check the records match.** List the zone's email records and compare them to
    `npx cdk synth dns`:
@@ -101,18 +102,23 @@ on the records. CI never deploys this stack, so it can't happen there.
 2. **Remove any SES identity a project created for the domain**, by deploying that project without
    it. SES identities can't be imported here while another stack owns them, and this stack
    creates a new one with new DKIM records. Sending from the domain fails until step 5.
-3. **Import** the zone and the Fastmail records. CDK prompts for each resource's identifier (the
-   zone's ID; for a record set, what CloudFormation asks for) and skips the SES identity and its
-   records, which are new:
+3. **Import** the zone and its existing records. CDK prompts for each resource's identifier (the
+   zone's ID; for a record set, what CloudFormation asks for) and skips the resources that are
+   new, such as the SES identity and its records:
 
    ```bash
    npx cdk import dns
    ```
 
-   If CloudFormation says a record type can't be imported, skip it in the prompts. Then, just
+   An import can only add resources, so keep the pull request to adding the zone: other changes to
+   the stack block it. If CloudFormation says a record type can't be imported, skip it in the
+   prompts. Then, just
    before step 5, delete that record in the Route 53 console so the deploy can create it. Mail to
    the domain is deferred, not lost, for the minute or so it's missing.
-4. **Check the diff**: `npx cdk diff dns` should only add the SES identity and its DKIM records. Any
+4. **Check the diff**: `npx cdk diff dns` should only add new resources, such as the SES identity
+   and its DKIM records. Any
    change to an imported record means its values in `cdk/dns.go` don't match: fix them first.
 5. **Deploy**: `npx cdk deploy dns`. SES verifies the domain once its DKIM records resolve, usually
    within minutes.
+6. **Merge** the pull request. Re-run its checks first: the import check should pass and
+   `cdk diff dns` should show no changes.

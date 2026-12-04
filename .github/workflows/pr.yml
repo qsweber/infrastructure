@@ -44,5 +44,7 @@ jobs:
         with:
           role-to-assume: arn:aws:iam::120356305272:role/github-actions-deploy
           aws-region: us-west-2
+      - name: Check existing hosted zones are imported
+        run: ./check-zones-imported.sh
       - name: CDK diff
         run: npx cdk diff github-actions-deploy dns
