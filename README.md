@@ -2,15 +2,20 @@
 
 ![CI](https://github.com/qsweber/infrastructure/actions/workflows/production.yml/badge.svg)
 
-An AWS CDK (Go) app in `cdk/` with a single stack, `github-actions-deploy` (account `120356305272`,
-`us-west-2`), that lets GitHub Actions deploy to AWS without storing AWS keys as secrets:
+An AWS CDK (Go) app in `cdk/` (account `120356305272`, `us-west-2`) for infrastructure that other
+repos depend on but shouldn't change. It has two stacks:
+
+- `github-actions-deploy`, described below
+- `dns`, the hosted zones and the email records that projects share (see [DNS and email](#dns-and-email))
+
+The `github-actions-deploy` stack lets GitHub Actions deploy to AWS without storing AWS keys as secrets:
 
 - an IAM OIDC provider for `token.actions.githubusercontent.com`
 - the `github-actions-deploy` IAM role, which workflows in the repos listed in
   `githubDeployRepos` (`cdk/github_oidc.go`) can assume
 
-Pull requests run `gofmt`, `go vet`, `cdk synth`, and `cdk diff`; merges to `main` run
-`cdk deploy`. Both assume the role themselves, so this repo needs no AWS secrets either.
+Pull requests run `gofmt`, `go vet`, `cdk synth`, and `cdk diff` for both stacks; merges to `main`
+run `cdk deploy github-actions-deploy`. Both assume the role themselves, so this repo needs no AWS secrets either.
 
 ## Using the role from a workflow
 
@@ -41,3 +46,71 @@ npx cdk deploy github-actions-deploy
 
 The very first deploy has to be run this way, with admin credentials, because CI uses the role
 that this stack creates.
+
+## DNS and email
+
+The `dns` stack (`cdk/dns.go`) owns each hosted zone in `zones` and the records email depends on:
+
+- **Fastmail** (`Fastmail: true`): MX records on the apex and on `*.<domain>`, so every address on the
+  domain and its subdomains reaches Fastmail; the SPF record; and Fastmail's DKIM records
+  `fm1`–`fm3._domainkey`.
+- **Amazon SES** (`SESIdentity: true`): the domain's SES identity in `us-west-2` with Easy DKIM, and
+  its three DKIM records. Any project in the account can send from an address on the domain by
+  allowing `ses:SendEmail` on `arn:aws:ses:us-west-2:120356305272:identity/<domain>`. SES allows
+  one identity per domain in the account, so projects must not create their own.
+
+Projects keep creating their own records in these zones (API domains, certificate validation),
+referencing the zone by ID. Two rules keep mail working:
+
+- Don't create an identity or DKIM records for a subdomain in a project. Records under a subdomain
+  stop the wildcard MX from applying to it, so its addresses stop receiving mail.
+- Don't change these records from a project or the Route 53 console; change them here.
+
+Hosted zones are retained if they're removed from `zones` or the stack is deleted, and the stack
+has termination protection.
+
+### Deploying
+
+CI only runs `cdk diff dns`; deploy it locally, with admin credentials:
+
+```bash
+cd cdk
+npx cdk diff dns
+npx cdk deploy dns
+```
+
+### Importing an existing zone
+
+The zones and the Fastmail records already exist, so the first time a zone is added they have to be
+imported. A plain `cdk deploy` would create a second, empty hosted zone with the same name and fail
+on the records. CI never deploys this stack, so it can't happen there.
+
+1. **Check the records match.** List the zone's email records and compare them to
+   `npx cdk synth dns`:
+
+   ```bash
+   aws route53 list-resource-record-sets --hosted-zone-id <zone id> \
+     --query "ResourceRecordSets[?Type=='MX' || Type=='TXT' || contains(Name, '_domainkey')]"
+   ```
+
+   Values must match exactly, or the deploy after the import will change them. In particular, a
+   TXT record set holds every TXT value at its name: if the apex has more than the SPF value,
+   add them to `cdk/dns.go` first. Records for SES's DKIM tokens don't need to match: see step 2.
+2. **Remove any SES identity a project created for the domain**, by deploying that project without
+   it. SES identities can't be imported here while another stack owns them, and this stack
+   creates a new one with new DKIM records. Sending from the domain fails until step 5.
+3. **Import** the zone and the Fastmail records. CDK prompts for each resource's identifier (the
+   zone's ID; for a record set, what CloudFormation asks for) and skips the SES identity and its
+   records, which are new:
+
+   ```bash
+   npx cdk import dns
+   ```
+
+   If CloudFormation says a record type can't be imported, skip it in the prompts. Then, just
+   before step 5, delete that record in the Route 53 console so the deploy can create it. Mail to
+   the domain is deferred, not lost, for the minute or so it's missing.
+4. **Check the diff**: `npx cdk diff dns` should only add the SES identity and its DKIM records. Any
+   change to an imported record means its values in `cdk/dns.go` don't match: fix them first.
+5. **Deploy**: `npx cdk deploy dns`. SES verifies the domain once its DKIM records resolve, usually
+   within minutes.
