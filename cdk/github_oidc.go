@@ -19,6 +19,7 @@ var githubDeployRepos = []string{
 	"qsweber/personal-site",
 	"qsweber/phone-numbers",
 	"qsweber/phone-numbers-web",
+	"qsweber/twenty-four-web",
 	"qsweber/website-template",
 }
 
