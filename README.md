@@ -85,8 +85,7 @@ Merges to `main` deploy the stack, like `github-actions-deploy`. To add a domain
 ### Importing an existing zone
 
 Run these from the pull request's branch, locally, with admin credentials (`cd cdk`), before
-merging it. An import only adds resources to the stack, so the zone and its records keep working
-throughout.
+merging it.
 
 1. **Check the records match.** List the zone's email records and compare them to
    `npx cdk synth dns`:
@@ -96,29 +95,42 @@ throughout.
      --query "ResourceRecordSets[?Type=='MX' || Type=='TXT' || contains(Name, '_domainkey')]"
    ```
 
-   Values must match exactly, or the deploy after the import will change them. In particular, a
-   TXT record set holds every TXT value at its name: if the apex has more than the SPF value,
-   add them to `cdk/dns.go` first. Records for SES's DKIM tokens don't need to match: see step 2.
+   The values in `cdk/dns.go` must match, since the deploy recreates the records from them. In
+   particular, a TXT record set holds every TXT value at its name: if the apex has more than the
+   SPF value, add them to `cdk/dns.go` first. Records for SES's DKIM tokens don't need to match:
+   see step 2.
 2. **Remove any SES identity a project created for the domain**, by deploying that project without
    it. SES identities can't be imported here while another stack owns them, and this stack
    creates a new one with new DKIM records. Sending from the domain fails until step 5.
-3. **Import** the zone and its existing records. CDK prompts for each resource's identifier (the
-   zone's ID; for a record set, what CloudFormation asks for) and skips the resources that are
-   new, such as the SES identity and its records:
+3. **Import the zone.** CDK prompts for each resource's identifier. Enter the zone's ID for the
+   hosted zone, answer `n` or leave the first field empty for everything else:
 
    ```bash
    npx cdk import dns
    ```
 
    An import can only add resources, so keep the pull request to adding the zone: other changes to
-   the stack block it. If CloudFormation says a record type can't be imported, skip it in the
-   prompts. Then, just
-   before step 5, delete that record in the Route 53 console so the deploy can create it. Mail to
-   the domain is deferred, not lost, for the minute or so it's missing.
-4. **Check the diff**: `npx cdk diff dns` should only add new resources, such as the SES identity
-   and its DKIM records. Any
-   change to an imported record means its values in `cdk/dns.go` don't match: fix them first.
-5. **Deploy**: `npx cdk deploy dns`. SES verifies the domain once its DKIM records resolve, usually
-   within minutes.
+   the stack block it.
+
+   Records can't be imported: CloudFormation identifies one by Name, HostedZoneId, Type and
+   SetIdentifier, and records with simple routing have no SetIdentifier. So the existing email
+   records are deleted and the deploy recreates them (step 5).
+4. **Check the diff**: `npx cdk diff dns` should add the email records, the SES identity and its
+   DKIM records, and change nothing else. If it fails with "already exists" for the SES identity,
+   step 2 isn't deployed yet.
+5. **Replace the records and deploy.** Write the existing email records, exactly as listed in step 1,
+   to a Route 53 change batch with `"Action": "DELETE"` (`delete.json`), and the same with
+   `"Action": "CREATE"` (`restore.json`), to put them back if something goes wrong. Then:
+
+   ```bash
+   aws route53 change-resource-record-sets --hosted-zone-id <zone id> --change-batch file://delete.json
+   npx cdk deploy dns --no-rollback
+   ```
+
+   Mail to the domain is deferred, not lost, while the records are missing: about a minute, though
+   a resolver that looks up the MX record meanwhile caches its absence for the SOA's negative TTL
+   (15 minutes for `lunchbuddiesapp.com`). `--no-rollback` keeps the records the deploy created if
+   another resource fails; if the deploy fails before creating them, apply `restore.json`. SES
+   verifies the domain once its DKIM records resolve, usually within minutes.
 6. **Merge** the pull request. Re-run its checks first: the import check should pass and
    `cdk diff dns` should show no changes.
