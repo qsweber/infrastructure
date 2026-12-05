@@ -32,5 +32,9 @@ jobs:
         with:
           role-to-assume: arn:aws:iam::120356305272:role/github-actions-deploy
           aws-region: us-west-2
-      - name: Deploy stack
-        run: npx cdk deploy github-actions-deploy --require-approval never
+      - name: Synthesize
+        run: npx cdk synth --all --quiet
+      - name: Check existing hosted zones are imported
+        run: ./check-zones-imported.sh
+      - name: Deploy stacks
+        run: npx cdk deploy github-actions-deploy dns --require-approval never
