@@ -12,6 +12,8 @@ import (
 // role. Add a repo here (and merge to main) to let its workflows deploy to AWS without any
 // AWS secrets.
 var githubDeployRepos = []string{
+	"qsweber/geo-journal",
+	"qsweber/geo-journal-web",
 	"qsweber/go-template",
 	"qsweber/infrastructure",
 	"qsweber/lunch-buddies",
