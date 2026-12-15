@@ -42,6 +42,7 @@ var zones = []zoneConfig{
 		Domain:       "quinnweber.com",
 		HostedZoneID: "Z07290422T6PHN4TKVNW0",
 		Fastmail:     true,
+		SESIdentity:  true,
 	},
 }
 
