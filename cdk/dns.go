@@ -48,6 +48,7 @@ var zones = []zoneConfig{
 		Domain:       "quandafest.com",
 		HostedZoneID: "Z01552493CZXXJEIIZ9CM",
 		Fastmail:     true,
+		SESIdentity:  true,
 	},
 }
 
