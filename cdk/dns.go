@@ -44,6 +44,12 @@ var zones = []zoneConfig{
 		Fastmail:     true,
 		SESIdentity:  true,
 	},
+	{
+		Domain:       "quandafest.com",
+		HostedZoneID: "Z01552493CZXXJEIIZ9CM",
+		Fastmail:     true,
+		SESIdentity:  true,
+	},
 }
 
 // Fastmail's settings for a custom domain.
