@@ -79,26 +79,44 @@ func createZone(scope constructs.Construct, z zoneConfig) {
 		zone.AddMetadata(jsii.String(importedZoneMetadata), jsii.String(z.HostedZoneID))
 	}
 
-	record := func(recordID, name, recordType string, values ...string) {
-		awsroute53.NewCfnRecordSet(scope, jsii.String(id+recordID), &awsroute53.CfnRecordSetProps{
-			HostedZoneId:    zone.Ref(),
-			Name:            jsii.String(name),
-			Type:            jsii.String(recordType),
-			Ttl:             jsii.String(emailRecordTTL),
-			ResourceRecords: jsii.Strings(values...),
+	// protect adds a Route 53 record protection for the record, so it can't be changed or deleted
+	// from the console, the API or another project's stack. Changing a protected record here
+	// takes two deploys: one to remove its protection, then one to change the record (README
+	// "Changing an email record").
+	protect := func(recordID string, rs awsroute53.CfnRecordSet, name, recordType *string) {
+		protection := awscdk.NewCfnResource(scope, jsii.String(id+recordID+"Protection"), &awscdk.CfnResourceProps{
+			Type: jsii.String("AWS::Route53::RecordSetProtection"),
+			Properties: &map[string]interface{}{
+				"HostedZoneId": zone.Ref(),
+				"RecordName":   name,
+				"RecordType":   recordType,
+			},
 		})
+		// The record must exist before it's protected, and outlive its protection.
+		protection.AddDependency(rs)
+	}
+
+	record := func(recordID string, name, recordType *string, values ...*string) {
+		rs := awsroute53.NewCfnRecordSet(scope, jsii.String(id+recordID), &awsroute53.CfnRecordSetProps{
+			HostedZoneId:    zone.Ref(),
+			Name:            name,
+			Type:            recordType,
+			Ttl:             jsii.String(emailRecordTTL),
+			ResourceRecords: &values,
+		})
+		protect(recordID, rs, name, recordType)
 	}
 
 	if z.Fastmail {
-		record("FastmailMX", z.Domain, "MX", fastmailMX...)
+		record("FastmailMX", jsii.String(z.Domain), jsii.String("MX"), *jsii.Strings(fastmailMX...)...)
 		// The wildcard covers subdomains (Fastmail subdomain addressing), but only names with
 		// no records of their own or beneath them. A subdomain that's a CNAME (e.g. a website
 		// on CloudFront) can't receive mail at all: a CNAME name can't have an MX record.
-		record("FastmailWildcardMX", "*."+z.Domain, "MX", fastmailMX...)
-		record("FastmailSPF", z.Domain, "TXT", fastmailSPF)
+		record("FastmailWildcardMX", jsii.String("*."+z.Domain), jsii.String("MX"), *jsii.Strings(fastmailMX...)...)
+		record("FastmailSPF", jsii.String(z.Domain), jsii.String("TXT"), jsii.String(fastmailSPF))
 		for i := 1; i <= 3; i++ {
-			record(fmt.Sprintf("FastmailDkim%d", i), fmt.Sprintf("fm%d._domainkey.%s", i, z.Domain), "CNAME",
-				fmt.Sprintf("fm%d.%s.dkim.fmhosted.com", i, z.Domain))
+			record(fmt.Sprintf("FastmailDkim%d", i), jsii.String(fmt.Sprintf("fm%d._domainkey.%s", i, z.Domain)),
+				jsii.String("CNAME"), jsii.String(fmt.Sprintf("fm%d.%s.dkim.fmhosted.com", i, z.Domain)))
 		}
 	}
 
@@ -112,13 +130,7 @@ func createZone(scope constructs.Construct, z zoneConfig) {
 			{identity.AttrDkimDnsTokenName3(), identity.AttrDkimDnsTokenValue3()},
 		}
 		for i, r := range dkim {
-			awsroute53.NewCfnRecordSet(scope, jsii.String(fmt.Sprintf("%sSesDkim%d", id, i+1)), &awsroute53.CfnRecordSetProps{
-				HostedZoneId:    zone.Ref(),
-				Name:            r[0],
-				Type:            jsii.String("CNAME"),
-				Ttl:             jsii.String(emailRecordTTL),
-				ResourceRecords: &[]*string{r[1]},
-			})
+			record(fmt.Sprintf("SesDkim%d", i+1), r[0], jsii.String("CNAME"), r[1])
 		}
 	}
 
