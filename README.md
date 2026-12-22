@@ -68,6 +68,11 @@ referencing the zone by ID. Two rules keep mail working:
   `dev.lunchbuddiesapp.com` (CloudFront), can't: a CNAME name can't have an MX record.
 - Don't change these records from a project or the Route 53 console; change them here.
 
+Each email record has a Route 53 record protection (`AWS::Route53::RecordSetProtection`), so
+Route 53 refuses to change or delete it from the console, the API or another stack. A protection
+covers every record with its name and type, so a project can't create its own record with that
+name and type either.
+
 Hosted zones are retained if they're removed from `zones` or the stack is deleted, and the stack
 has termination protection.
 
@@ -81,6 +86,20 @@ Merges to `main` deploy the stack, like `github-actions-deploy`. To add a domain
   merge. The ID marks the zone as existing, and `check-zones-imported.sh` fails the pull request
   and the deploy until it's in the stack, because a deploy would create a second, empty zone with
   the same name instead of adopting it.
+
+### Changing an email record
+
+A protected record can't be changed in the same deploy as its protection, so it takes two pull
+requests:
+
+1. Remove the record's protection (e.g. skip its `protect` call in `cdk/dns.go`), and merge.
+2. Change the record and put the protection back, and merge.
+
+Changing both in one deploy fails, and its rollback can leave the stack in `UPDATE_ROLLBACK_FAILED`.
+To recover, delete the protection (`aws route53 delete-resource-record-set-protections`), then
+`aws cloudformation continue-update-rollback --stack-name dns`.
+
+A hosted zone with protections can't be deleted, which suits zones this stack retains anyway.
 
 ### Importing an existing zone
 
